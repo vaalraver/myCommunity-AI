@@ -1,0 +1,635 @@
+"""myCommunity AI.py"""
+
+import os
+import numpy as np
+import pandas as pd
+import re
+from pathlib import Path
+import json
+import time
+import logging
+from datetime import datetime, timedelta
+from typing import List, Dict, Optional, Any
+from dataclasses import dataclass
+import requests
+from urllib.parse import quote
+import base64
+import warnings
+warnings.filterwarnings('ignore')
+
+# Import BiqQuery
+from google.cloud import bigquery
+
+client = bigquery.Client()
+
+# Social Media Libraries
+import praw  # Reddit
+import tweepy  # Twitter/X
+import instaloader  # Instagram
+from googleapiclient.discovery import build  # YouTube
+import telegram  # Telegram
+import linkedin_api  # LinkedIn (unofficial)
+from whatsapp_api_client_python import API
+
+# City of Cape Town services request as an example Path
+file_path = Path("https://arcg.is/CeLmv2")
+
+print(f"Path object: {file_path}")
+df = pd.read_csv(file_path)
+
+if file_path.exists():
+    print(f"'{file_path}' exists.")
+else:
+    print(f"'{file_path}' exists.")
+
+# PLATFORM CONFIGURATIONS
+
+# TODO: USER INPUT NEEDED - Replace these with actual API credentials
+"""Add @dataclass for each social media platform APIs // Config"""
+class SocialMediaConfig 
+
+# SOCIAL MEDIA INGESTER
+
+class MultiPlatformSocialIngester:
+    """Social media ingestion supporting multiple platforms"""
+    
+    def __init__(self, config: SocialMediaConfig, pii_redactor, logger):
+        self.config = config
+        self.pii_redactor = pii_redactor
+        self.logger = logger
+        
+        # TODO: USER INPUT NEEDED - Customize these keywords for your municipality
+        # Add location-specific terms, local service names, etc.
+        self.municipal_keywords = [
+            # CUSTOMIZE: Add your city/region specific terms here
+            "municipality", "municipal", "city council", "town council",
+            "service delivery", "water", "electricity", "sewage", "waste",
+            "roads", "potholes", "traffic lights", "load shedding", "loadshedding",
+            "billing", "rates", "taxes", "permits", "licenses",
+            "public transport", "taxi", "bus", "complaints", "service request"
+            # TODO: Add local terms like specific suburb names, local utility names, etc.
+        ]
+    """Adust the municipality to the City of Cape Town for Demo purposes"""
+    # ---------------------------
+    # TWITTER/X INTEGRATION
+    # ---------------------------
+    
+    def ingest_twitter(self, bq_client, search_queries: List[str] = None, max_tweets: int = 500) -> int:
+        """Ingest tweets mentioning municipal services"""
+        if not self.config.twitter:
+            self.logger.warning("Twitter config not provided, skipping Twitter ingestion")
+            return 0
+            
+        self.logger.info("Starting Twitter ingestion...")
+        
+        try:
+            # Initialize Twitter API v2
+            client = tweepy.Client(
+                bearer_token=self.config.twitter.bearer_token,
+                consumer_key=self.config.twitter.api_key,
+                consumer_secret=self.config.twitter.api_secret,
+                access_token=self.config.twitter.access_token,
+                access_token_secret=self.config.twitter.access_token_secret
+            )
+            
+            if not search_queries:
+                # TODO: USER INPUT NEEDED - Customize search queries for your region
+                # Add local municipality names, specific service issues, etc.
+                search_queries = [
+                    "municipality OR \"city council\" OR \"service delivery\"",
+                    "\"water outage\" OR \"electricity problems\" OR loadshedding",
+                    "potholes OR \"road maintenance\" OR \"traffic lights\"",
+                    "\"waste collection\" OR sewage OR billing"
+                    # EXAMPLE: Add "\"Johannesburg Municipality\" OR \"City of Cape Town\""
+                ]
+            
+            tweets = []
+            for query in search_queries:
+                self.logger.info(f"Searching Twitter for: {query}")
+                
+                try:
+                    # Search recent tweets
+                    response = client.search_recent_tweets(
+                        query=f"{query} -is:retweet lang:en",
+                        max_results=min(100, max_tweets // len(search_queries)),
+                        tweet_fields=['created_at', 'author_id', 'public_metrics', 'geo', 'context_annotations'],
+                        expansions=['author_id', 'geo.place_id']
+                    )
+                    
+                    if response.data:
+                        for tweet in response.data:
+                            text = self.pii_redactor.redact(tweet.text)
+                            
+                            tweets.append({
+                                "id": f"twitter_{tweet.id}",
+                                "timestamp": tweet.created_at.isoformat(),
+                                "platform": "twitter",
+                                "source": "search",
+                                "text": text,
+                                "metadata": json.dumps({
+                                    "author_id": tweet.author_id,
+                                    "retweet_count": tweet.public_metrics.get('retweet_count', 0),
+                                    "like_count": tweet.public_metrics.get('like_count', 0),
+                                    "reply_count": tweet.public_metrics.get('reply_count', 0),
+                                    "quote_count": tweet.public_metrics.get('quote_count', 0),
+                                    "url": f"https://twitter.com/user/status/{tweet.id}"
+                                })
+                            })
+                            
+                except Exception as e:
+                    self.logger.error(f"Failed to search Twitter for query '{query}': {e}")
+                    continue
+            
+            return self._save_social_data(tweets, bq_client)
+            
+        except Exception as e:
+            self.logger.error(f"Twitter ingestion failed: {e}")
+            return 0
+    
+    # ---------------------------
+    # FACEBOOK INTEGRATION
+    # ---------------------------
+    
+    def ingest_facebook(self, bq_client, page_ids: List[str] = None, max_posts: int = 200) -> int:
+        """Ingest Facebook posts from municipal pages and groups"""
+        if not self.config.facebook:
+            self.logger.warning("Facebook config not provided, skipping Facebook ingestion")
+            return 0
+            
+        self.logger.info("Starting Facebook ingestion...")
+        
+        try:
+            if not page_ids:
+                # TODO: USER INPUT NEEDED - Add specific municipal Facebook page IDs
+                # Research and add actual Facebook pages for your municipality
+                page_ids = self._search_facebook_pages()
+                # EXAMPLE: page_ids = ["CityOfCapeTownOfficial", "JohannesburgCity", etc.]
+            
+            posts = []
+            base_url = "https://graph.facebook.com/v18.0"
+            
+            for page_id in page_ids[:10]:  # Limit to 10 pages
+                try:
+                    # Get page posts
+                    response = requests.get(
+                        f"{base_url}/{page_id}/posts",
+                        params={
+                            "access_token": self.config.facebook.access_token,
+                            "fields": "id,message,created_time,likes.summary(true),comments.summary(true),shares",
+                            "limit": max_posts // len(page_ids)
+                        }
+                    )
+                    
+                    data = response.json()
+                    
+                    if 'data' in data:
+                        for post in data['data']:
+                            if 'message' in post:
+                                text = self.pii_redactor.redact(post['message'])
+                                
+                                posts.append({
+                                    "id": f"facebook_{post['id']}",
+                                    "timestamp": post['created_time'],
+                                    "platform": "facebook",
+                                    "source": page_id,
+                                    "text": text,
+                                    "metadata": json.dumps({
+                                        "likes": post.get('likes', {}).get('summary', {}).get('total_count', 0),
+                                        "comments": post.get('comments', {}).get('summary', {}).get('total_count', 0),
+                                        "shares": post.get('shares', {}).get('count', 0),
+                                        "url": f"https://facebook.com/{post['id']}"
+                                    })
+                                })
+                                
+                except Exception as e:
+                    self.logger.error(f"Failed to get Facebook posts for page {page_id}: {e}")
+                    continue
+            
+            return self._save_social_data(posts, bq_client)
+            
+        except Exception as e:
+            self.logger.error(f"Facebook ingestion failed: {e}")
+            return 0
+    
+    def _search_facebook_pages(self) -> List[str]:
+        """Search for municipal Facebook pages"""
+        try:
+            base_url = "https://graph.facebook.com/v18.0/search"
+            municipal_terms = ["municipality", "city council", "town council"]
+            page_ids = []
+            
+            for term in municipal_terms:
+                response = requests.get(base_url, params={
+                    "q": term,
+                    "type": "page",
+                    "access_token": self.config.facebook.access_token,
+                    "limit": 20
+                })
+                
+                data = response.json()
+                if 'data' in data:
+                    for page in data['data']:
+                        page_ids.append(page['id'])
+            
+            return page_ids[:50]  # Limit to 50 pages
+            
+        except Exception as e:
+            self.logger.error(f"Facebook page search failed: {e}")
+            return []
+    
+    # ---------------------------
+    # INSTAGRAM INTEGRATION
+    # ---------------------------
+    
+    def ingest_instagram(self, bq_client, hashtags: List[str] = None, max_posts: int = 200) -> int:
+        """Ingest Instagram posts with municipal hashtags"""
+        if not self.config.instagram:
+            self.logger.warning("Instagram config not provided, skipping Instagram ingestion")
+            return 0
+            
+        self.logger.info("Starting Instagram ingestion...")
+        
+        try:
+            L = instaloader.Instaloader()
+            
+            # Login (optional, increases rate limits)
+            if self.config.instagram.username and self.config.instagram.password:
+                L.login(self.config.instagram.username, self.config.instagram.password)
+            
+            if not hashtags:
+                # TODO: USER INPUT NEEDED - Add location-specific hashtags
+                # Research popular hashtags used in your municipality/region
+                hashtags = [
+                    "municipality", "citycouncil", "servicedelivery", "loadshedding",
+                    "wateroutage", "potholes", "wastemanagement", "publicservice"
+                    # EXAMPLE: Add "#CapeTown", "#Johannesburg", "#DurbanMetro", etc.
+                ]
+            
+            posts = []
+            for hashtag in hashtags:
+                try:
+                    self.logger.info(f"Searching Instagram hashtag: #{hashtag}")
+                    
+                    hashtag_obj = instaloader.Hashtag.from_name(L.context, hashtag)
+                    post_count = 0
+                    
+                    for post in hashtag_obj.get_posts():
+                        if post_count >= max_posts // len(hashtags):
+                            break
+                            
+                        if post.caption:
+                            text = self.pii_redactor.redact(post.caption)
+                            
+                            posts.append({
+                                "id": f"instagram_{post.shortcode}",
+                                "timestamp": post.date.isoformat(),
+                                "platform": "instagram",
+                                "source": f"#{hashtag}",
+                                "text": text,
+                                "metadata": json.dumps({
+                                    "likes": post.likes,
+                                    "comments": post.comments,
+                                    "owner": post.owner_username,
+                                    "url": f"https://instagram.com/p/{post.shortcode}/",
+                                    "hashtags": post.caption_hashtags
+                                })
+                            })
+                            
+                            post_count += 1
+                            
+                except Exception as e:
+                    self.logger.error(f"Failed to get Instagram posts for #{hashtag}: {e}")
+                    continue
+            
+            return self._save_social_data(posts, bq_client)
+            
+        except Exception as e:
+            self.logger.error(f"Instagram ingestion failed: {e}")
+            return 0
+    
+    # ---------------------------
+    # YOUTUBE INTEGRATION
+    # ---------------------------
+    
+    def ingest_youtube(self, bq_client, max_videos: int = 100) -> int:
+        """Ingest YouTube video comments and descriptions about municipal services"""
+        if not self.config.youtube:
+            self.logger.warning("YouTube config not provided, skipping YouTube ingestion")
+            return 0
+            
+        self.logger.info("Starting YouTube ingestion...")
+        
+        try:
+            youtube = build('youtube', 'v3', developerKey=self.config.youtube.api_key)
+            
+            posts = []
+            search_terms = [
+                "municipality problems", "city council meeting", "service delivery issues",
+                "water problems", "electricity outage", "road conditions"
+            ]
+            
+            for search_term in search_terms:
+                try:
+                    # Search for videos
+                    search_response = youtube.search().list(
+                        q=search_term,
+                        part='snippet',
+                        maxResults=max_videos // len(search_terms),
+                        type='video',
+                        order='relevance'
+                    ).execute()
+                    
+                    for video in search_response['items']:
+                        video_id = video['id']['videoId']
+                        snippet = video['snippet']
+                        
+                        # Get video description
+                        description = self.pii_redactor.redact(snippet.get('description', ''))
+                        
+                        posts.append({
+                            "id": f"youtube_video_{video_id}",
+                            "timestamp": snippet['publishedAt'],
+                            "platform": "youtube",
+                            "source": "video_description",
+                            "text": f"{snippet['title']} {description}",
+                            "metadata": json.dumps({
+                                "channel": snippet['channelTitle'],
+                                "video_id": video_id,
+                                "url": f"https://youtube.com/watch?v={video_id}",
+                                "thumbnail": snippet['thumbnails']['default']['url']
+                            })
+                        })
+                        
+                        # Get video comments
+                        try:
+                            comments_response = youtube.commentThreads().list(
+                                part='snippet',
+                                videoId=video_id,
+                                maxResults=20
+                            ).execute()
+                            
+                            for comment_thread in comments_response['items']:
+                                comment = comment_thread['snippet']['topLevelComment']['snippet']
+                                comment_text = self.pii_redactor.redact(comment['textDisplay'])
+                                
+                                posts.append({
+                                    "id": f"youtube_comment_{comment_thread['id']}",
+                                    "timestamp": comment['publishedAt'],
+                                    "platform": "youtube",
+                                    "source": "video_comment",
+                                    "text": comment_text,
+                                    "metadata": json.dumps({
+                                        "video_id": video_id,
+                                        "author": comment['authorDisplayName'],
+                                        "likes": comment.get('likeCount', 0),
+                                        "url": f"https://youtube.com/watch?v={video_id}"
+                                    })
+                                })
+                                
+                        except Exception as e:
+                            self.logger.warning(f"Failed to get comments for video {video_id}: {e}")
+                            
+                except Exception as e:
+                    self.logger.error(f"Failed YouTube search for '{search_term}': {e}")
+                    continue
+            
+            return self._save_social_data(posts, bq_client)
+            
+        except Exception as e:
+            self.logger.error(f"YouTube ingestion failed: {e}")
+            return 0
+    
+    # ---------------------------
+    # WHATSAPP BUSINESS INTEGRATION
+    # ---------------------------
+    
+    def ingest_whatsapp_business(self, bq_client, max_messages: int = 100) -> int:
+        """Ingest WhatsApp Business messages (requires WhatsApp Business API)"""
+        if not self.config.whatsapp:
+            self.logger.warning("WhatsApp config not provided, skipping WhatsApp ingestion")
+            return 0
+            
+        self.logger.info("Starting WhatsApp Business ingestion...")
+        
+        try:
+            base_url = f"https://graph.facebook.com/v18.0/{self.config.whatsapp.phone_number_id}/messages"
+            headers = {
+                "Authorization": f"Bearer {self.config.whatsapp.access_token}",
+                "Content-Type": "application/json"
+            }
+            
+            # Note: This is a simplified example. In practice, you'd need webhook setup
+            # to receive messages and store them, then retrieve from your database
+            # TODO: USER IMPLEMENTATION NEEDED - Set up WhatsApp webhooks
+            # 1. Configure webhook endpoint in your application
+            # 2. Set up message storage system
+            # 3. Implement message retrieval logic here
+            
+            posts = []
+            # This would typically come from your webhook message storage
+            # For now, this is a placeholder structure
+            
+            self.logger.info("WhatsApp Business ingestion completed (webhook-based)")
+            return len(posts)
+            
+        except Exception as e:
+            self.logger.error(f"WhatsApp Business ingestion failed: {e}")
+            return 0
+    
+    # ---------------------------
+    # TELEGRAM INTEGRATION
+    # ---------------------------
+    
+    def ingest_telegram(self, bq_client, channel_usernames: List[str] = None, max_messages: int = 200) -> int:
+        """Ingest Telegram messages from public channels and groups"""
+        if not self.config.telegram:
+            self.logger.warning("Telegram config not provided, skipping Telegram ingestion")
+            return 0
+            
+        self.logger.info("Starting Telegram ingestion...")
+        
+        try:
+            bot = telegram.Bot(token=self.config.telegram.bot_token)
+            
+            if not channel_usernames:
+                # TODO: USER INPUT NEEDED - Add actual Telegram channels/groups
+                # Find and add real municipal and community Telegram channels
+                channel_usernames = [
+                    "@municipal_updates", "@city_services", "@community_alerts"
+                    # EXAMPLE: "@CapeTownAlerts", "@JHBUpdates", etc.
+                    # NOTE: These must be real, existing public channels
+                ]
+            
+            posts = []
+            for channel in channel_usernames:
+                try:
+                    # Get channel info
+                    chat = bot.get_chat(chat_id=channel)
+                    
+                    # Note: Getting message history requires additional setup
+                    # TODO: USER IMPLEMENTATION NEEDED - Message history access
+                    # This requires either:
+                    # 1. MTProto client (telegram-client library) for full access
+                    # 2. Bot admin privileges in channels/groups
+                    # 3. Webhook setup to collect messages in real-time
+                    # This is a simplified example
+                    self.logger.info(f"Processing Telegram channel: {channel}")
+                    
+                except Exception as e:
+                    self.logger.error(f"Failed to process Telegram channel {channel}: {e}")
+                    continue
+            
+            return self._save_social_data(posts, bq_client)
+            
+        except Exception as e:
+            self.logger.error(f"Telegram ingestion failed: {e}")
+            return 0
+    
+    # ---------------------------
+    # LINKEDIN INTEGRATION
+    # ---------------------------
+    
+    def ingest_linkedin(self, bq_client, max_posts: int = 100) -> int:
+        """Ingest LinkedIn posts about municipal and government topics"""
+        if not self.config.linkedin:
+            self.logger.warning("LinkedIn config not provided, skipping LinkedIn ingestion")
+            return 0
+            
+        self.logger.info("Starting LinkedIn ingestion...")
+        
+        try:
+            # TODO: USER DECISION NEEDED - LinkedIn API approach
+            # OPTION 1: Use unofficial library (current implementation)
+            # OPTION 2: Use official LinkedIn API with OAuth (recommended for production)
+            # Note: Using unofficial LinkedIn API library
+            # For production, consider using official LinkedIn API with proper OAuth
+            
+            api = linkedin_api.Linkedin(
+                self.config.linkedin.username,
+                self.config.linkedin.password
+            )
+            
+            posts = []
+            search_terms = [
+                "municipal services", "government efficiency", "public administration",
+                "city management", "public infrastructure"
+            ]
+            
+            for term in search_terms:
+                try:
+                    # Search for posts (simplified example)
+                    search_results = api.search_people(term, limit=20)
+                    
+                    # This would need more sophisticated implementation
+                    # to get actual post content
+                    
+                except Exception as e:
+                    self.logger.error(f"LinkedIn search failed for '{term}': {e}")
+                    continue
+            
+            return self._save_social_data(posts, bq_client)
+            
+        except Exception as e:
+            self.logger.error(f"LinkedIn ingestion failed: {e}")
+            return 0
+    
+    # ---------------------------
+    # HELPER METHODS
+    # ---------------------------
+    
+    def _save_social_data(self, posts: List[Dict], bq_client) -> int:
+        """Save social media posts to BigQuery"""
+        if not posts:
+            self.logger.warning("No posts to save")
+            return 0
+        
+        try:
+            import pandas as pd
+            df = pd.DataFrame(posts)
+            
+            # Data quality validation
+            if hasattr(self, '_validate_data'):
+                self._validate_data(df)
+            
+            # TODO: USER INPUT NEEDED - Verify BigQuery table structure
+            # Ensure your BigQuery table has these columns:
+            # - id (STRING)
+            # - timestamp (TIMESTAMP) 
+            # - platform (STRING)
+            # - source (STRING)
+            # - text (STRING)
+            # - metadata (JSON/STRING)
+            
+            # Save to BigQuery
+            table_name = "social_feedback" 
+            project_id = "myCommunity-bq_eg"  
+            dataset_name = "myCommunity_feedback" 
+            
+            df.to_gbq(
+                destination_table=f"{dataset_name}.{table_name}",
+                project_id=project_id,
+                if_exists="append"
+            )
+            
+            self.logger.info(f"Saved {len(posts)} posts to BigQuery")
+            return len(posts)
+            
+        except Exception as e:
+            self.logger.error(f"Failed to save social media data: {e}")
+            return 0
+    
+    def run_all_platforms(self, bq_client) -> Dict[str, int]:
+        """Run ingestion for all configured platforms"""
+        results = {}
+        
+        # Reddit (already implemented)
+        if hasattr(self.config, 'reddit'):
+            results['reddit'] = self.ingest_reddit(bq_client)
+        
+        # Twitter/X
+        results['twitter'] = self.ingest_twitter(bq_client)
+        
+        # Facebook
+        results['facebook'] = self.ingest_facebook(bq_client)
+        
+        # Instagram
+        results['instagram'] = self.ingest_instagram(bq_client)
+        
+        # YouTube
+        results['youtube'] = self.ingest_youtube(bq_client)
+        
+        # WhatsApp Business
+        results['whatsapp'] = self.ingest_whatsapp_business(bq_client)
+        
+        # Telegram
+        results['telegram'] = self.ingest_telegram(bq_client)
+        
+        # LinkedIn
+        results['linkedin'] = self.ingest_linkedin(bq_client)
+        
+        total_posts = sum(results.values())
+        self.logger.info(f"Total posts ingested across all platforms: {total_posts}")
+        
+        return results
+
+# ---------------------------
+# USAGE EXAMPLE
+# ---------------------------
+
+def main():
+    """Example usage of multi-platform social media ingestion"""
+    
+    
+    # import PIIRedactor, StructuredLogger
+    
+    logger = StructuredLogger("social_media_ingester")
+    pii_redactor = PIIRedactor()
+    ingester = MultiPlatformSocialIngester(config, pii_redactor, logger)
+    
+    # TODO: USER ACTION REQUIRED - Initialize your BigQuery client
+    
+    print("Multi-platform social media ingestion setup complete!")
+    print("TODO: Replace all placeholder credentials and run the ingestion!")
+
+if __name__ == "__main__":
+    main()
