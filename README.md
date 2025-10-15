@@ -35,33 +35,34 @@ Journalist or oversight bodies to monitor accountability and service delivery.
 
 Technical Architecture Overview
 
-     ┌─────────────────────────────────────────────────────────────────────────────┐
-│                        SMART COMMUNITY FEEDBACK DIGEST                      │
-│                              ARCHITECTURE                                   │
-└─────────────────────────────────────────────────────────────────────────────┘
+   ┌─────────────────────────────────────────────────────────────────────────────┐
+   │                        myCommunity votes for BigQuery                       │
+   │                              ARCHITECTURE                                   │
+   └─────────────────────────────────────────────────────────────────────────────┘
 
-┌─────────────────────┐    ┌─────────────────────┐    ┌─────────────────────┐
-│   DATA SOURCES      │    │    PROCESSING       │    │     OUTPUTS         │
-│                     │    │                     │    │                     │
-│ 🗃️  Municipal DBs    │    │ 🔄 Data Pipeline     │    │ 📊 Analytics        │
-│ 🐦 Twitter/X        │────▶ 🧹 PII Redaction     │────▶ 🗺️  Hotspot Maps     │
-│ 📘 Facebook         │    │ 📊 Quality Checks    │    │ 🤖 AI Digests       │
-│ 📸 Instagram        │    │ 🏷️  Categorization   │    │ 📈 Trend Reports    │
-│ 📺 YouTube          │    │ 😊 Sentiment Anal.   │    │ 🚨 Alert Systems    │
-│ 💬 WhatsApp         │    │ 🗺️  Geo-clustering   │    │ 📱 Public Messages  │
-│ ✈️  Telegram        │    │                     │    │                     │
-│ 💼 LinkedIn         │    │                     │    │                     │
+
+┌─────────────────────┐          ┌─────────────────────┐           ┌─────────────────────┐
+│   DATA SOURCES      │          │    PROCESSING       │           │     OUTPUTS         │
+│                     │          │                     │           │                     │
+│   Municipal DBs     │          |   Data Pipeline     │           │    Analytics        │
+│   Twitter/X         │  ────▶  |   PII Redaction      │  ────▶   |    Hotspot Maps     │
+│   Facebook          │          |   Quality Checks    │           │    AI Digests       │
+│   Instagram         │          │   Categorization    │           │    Trend Reports    │
+│   YouTube           │          │   Sentiment Anal.   │           │    Alert Systems    │
+│   WhatsApp          │          │   Geo-clustering    │           │   Public Messages   │
+│   Telegram          │          │                     │           │                     │
+│   LinkedIn          │          │                     │           │                     │
 │          
 │     
-└─────────────────────┘    └─────────────────────┘    └─────────────────────┘
-           │                           │                           │
-           ▼                           ▼                           ▼
-┌─────────────────────┐    ┌─────────────────────┐    ┌─────────────────────┐
-│   INFRASTRUCTURE    │    │   AI/ML SERVICES    │    │    STAKEHOLDERS     │
-│                     │    │                     │    │                     │
-│ ☁️  Google Cloud     │    │ 🧠 BigQuery ML       │    │ 🏛️  Municipality     │
-│ 🗄️  BigQuery         │    │ 🤖 Vertex AI         │    │ 👥 Citizens          │
-│ 📦 Cloud Storage    │    │ 📊 Classification    │    │ 📰 Media            │
-│ 🔐 IAM & Security   │    │ 💭 Sentiment Model   │    │ 🏢 Contractors       │
-│ 📈 Monitoring       │    │ 🌍 GIS Analytics     │    │                     │
-└─────────────────────┘    └─────────────────────┘    └─────────────────────┘
+└─────────────────────┘          └─────────────────────┘           └─────────────────────┘
+           │                              │                                   │
+           ▼                              ▼                                   ▼
+┌─────────────────────┐         ┌─────────────────────┐            ┌─────────────────────┐
+│   INFRASTRUCTURE    │         │   AI/ML SERVICES    │            │    STAKEHOLDERS     │
+│                     │         │                     │            │                     │
+│    Google Cloud     │         │   BigQuery ML       │            │    Municipality     │
+│    BigQuery         │         │   Vertex AI         │            │    Citizens         │
+│    Cloud Storage    │         │   Classification    │            │    Media            │
+│    IAM & Security   │         │   Sentiment Model   │            │    Contractors      │
+│    Monitoring       │         │   GIS Analytics     │            │                     │
+└─────────────────────┘         └─────────────────────┘            └─────────────────────┘
